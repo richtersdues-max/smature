@@ -30,6 +30,7 @@ export const CATEGORIES = {
   shop_local: { label: "Fachhandel und Läden", filters: ['["shop"~"^(bakery|butcher|florist|furniture|kitchen|bed|bicycle|hairdresser|beauty|optician|jewelry|clothes|shoes|sports|garden_centre|doityourself|hardware|interior_decoration|curtain|paint|electronics|appliance|trade|pet|wine|deli|bathroom_furnishing|tiles|windows|doors|fireplace|lighting|frame|printing|copyshop|tailor|dry_cleaning|laundry|locksmith)$"]'] },
   gastro: { label: "Gastronomie und Hotels", filters: ['["amenity"~"^(restaurant|cafe|bar|pub|biergarten|ice_cream|fast_food)$"]', '["tourism"~"^(hotel|guest_house|apartment|chalet|camp_site)$"]'] },
   leisure: { label: "Fitness, Sport, Vereine, Schulen", filters: ['["leisure"~"^(fitness_centre|sports_centre|dance|bowling_alley|horse_riding|swimming_pool|golf_course)$"]', '["club"]', '["amenity"~"^(driving_school|dancing_school|music_school|language_school|veterinary|dentist|car_wash|car_rental|events_venue)$"]'] },
+  bestatter: { label: "Bestatter und Friedhofsdienste", filters: ['["shop"="funeral_directors"]', '["office"="funeral_directors"]', '["craft"="funeral_directors"]'] },
   logistics: { label: "Logistik, Spedition, Entsorgung", filters: ['["office"="logistics"]', '["amenity"~"^(waste_transfer_station|recycling)$"]', '["industrial"~"^(warehouse|logistics|depot|scrap_yard)$"]'] }
 };
 
