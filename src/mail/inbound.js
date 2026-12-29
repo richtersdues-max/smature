@@ -256,6 +256,15 @@ export function isBulkOrSystem(parsed, fromAddr) {
   return ["bulk", "list", "junk"].includes(header(parsed, "precedence").toLowerCase());
 }
 
+// DMARC-Sammelbericht eines Mailanbieters: genormter Betreff („Report Domain: … Submitter: … Report-ID: …“) plus Berichtsdatei.
+// Beides muss passen, damit nie eine echte Antwort unter „Erledigt“ verschwindet.
+const DMARC_SUBJECT = /^\s*(\[preview\]\s*)?report domain:\s*\S+\s+submitter:\s*\S+\s+report-id:/i;
+const DMARC_FILE = /\.(xml|zip|gz)$|^(application|text)\/(xml|zip|gzip|x-gzip|x-zip-compressed)$/i;
+export function isDmarcReport(parsed) {
+  return DMARC_SUBJECT.test(parsed.subject || "")
+    && (parsed.attachments || []).some(a => DMARC_FILE.test(String(a.filename || "")) || DMARC_FILE.test(String(a.contentType || "")));
+}
+
 // Direkte Mail von jemandem, der noch kein Lead ist: als Kontakt anlegen, damit alles in der App landet.
 function leadFromInbound(parsed, fromAddr, mailbox, now) {
   const display = (Array.isArray(parsed.from) ? parsed.from[0] : parsed.from)?.value?.[0]?.name || "";
@@ -316,6 +325,20 @@ export function processInbound(mailbox, parsed, { uid = null, now = Date.now() }
   let conversation = original?.conversation_id ? q.get("SELECT * FROM conversations WHERE id = ?", original.conversation_id) : null;
   if (!conversation) conversation = q.get("SELECT * FROM conversations WHERE lead_id = ? AND mailbox_id = ? ORDER BY last_at DESC LIMIT 1", lead.id, mailbox.id);
   if (!conversation) conversation = ensureConversation({ mailbox_id: mailbox.id, lead_id: lead.id, campaign_id: cl?.campaign_id || null, campaign_lead_id: cl?.id || null, subject: parsed.subject || "", now });
+
+  // Technischer Bericht: als automatische Nachricht ablegen; zählt nicht als Antwort und löst weder KI, Webhook noch Regeln aus.
+  if (!original && isDmarcReport(parsed)) {
+    const msgId = tx(() => {
+      const id = addMessage({
+        conversation_id: conversation.id, mailbox_id: mailbox.id, lead_id: lead.id, direction: "in", kind: "auto_reply",
+        message_id: messageId, from_addr: fromAddr, to_addr: addressList(parsed.to)[0] || mailbox.email, subject: parsed.subject || "",
+        text: bodyText(parsed).slice(0, 200000), status: "received", imap_uid: uid, created_at: now
+      });
+      q.run("UPDATE conversations SET status = 'done', unread = 0, label = COALESCE(label, 'other'), label_by = COALESCE(label_by, 'rule'), ai_pending = 0 WHERE id = ?", conversation.id);
+      return id;
+    });
+    return { type: "dmarc_report", conversationId: conversation.id, messageId: msgId, leadId: lead.id };
+  }
 
   const isAuto = analysis.type === "auto_reply";
   const fullText = bodyText(parsed);

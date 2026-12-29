@@ -201,3 +201,37 @@ test("Präparierte Mails blockieren nicht (lineare Laufzeit)", () => {
   assert.equal(stripQuoted("Ja gerne\n\nAm 05.10.2026 um 10:00 schrieb Max Mustermann <\nmax@x.de>:\n> alt"), "Ja gerne");
   assert.equal(htmlToText("<html><head><title>x</title></head><body><p>Hallo&nbsp;Welt</p><script>x()</script><br>Ende</body>"), "Hallo Welt\n\nEnde");
 });
+
+const dmarcMail = ({ from = "dmarcreport@provider.example", subject = "[Preview] Report Domain: musterfirma.de Submitter: mx.provider.example Report-ID: abc123", id = "<dmarc1@provider.example>", file = true, extra = [] } = {}) => mail([
+  `From: ${from}`, "To: ich@musterfirma.de", `Subject: ${subject}`, `Message-ID: ${id}`, ...extra, "MIME-Version: 1.0", 'Content-Type: multipart/mixed; boundary="D"', "",
+  "--D", "Content-Type: text/plain", "", "This is a DMARC aggregate report.", "",
+  ...(file ? ["--D", "Content-Type: application/gzip", "Content-Transfer-Encoding: base64", 'Content-Disposition: attachment; filename="provider.example!musterfirma.de!1!2.xml.gz"', "", "H4sIAAAAAAAAAwMAAAAAAAAAAAA=", ""] : []),
+  "--D--", ""
+]);
+
+test("DMARC-Bericht landet unter „Erledigt“ und zählt nicht als Antwort, auch beim nächsten Bericht", async () => {
+  const mb = q.get("SELECT * FROM mailboxes WHERE id = ?", makeMailbox());
+  const replies = () => q.value("SELECT COUNT(*) FROM events WHERE type = 'reply'");
+  const before = replies();
+  const first = processInbound(mb, await dmarcMail());
+  assert.equal(first.type, "dmarc_report");
+  const second = processInbound(mb, await dmarcMail({ id: "<dmarc2@provider.example>", subject: "Report Domain: musterfirma.de Submitter: mx.provider.example Report-ID: <def!456>" }));
+  assert.equal(second.conversationId, first.conversationId);
+  const c = q.get("SELECT * FROM conversations WHERE id = ?", first.conversationId);
+  assert.equal(c.status, "done");
+  assert.equal(c.unread, 0);
+  assert.equal(c.ai_pending, 0);
+  assert.equal(replies(), before);
+  assert.equal(processInbound(mb, await dmarcMail()).type, "duplicate");
+});
+
+test("Kein DMARC-Bericht: ohne Berichtsdatei, anderer Betreff oder Antwort eines Leads bleibt sichtbar", async () => {
+  const mb = q.get("SELECT * FROM mailboxes WHERE id = ?", makeMailbox());
+  for (const [i, o] of [{ file: false }, { subject: "Frage zu eurem DMARC Report" }, { subject: "Re: Report Domain: musterfirma.de Submitter: x Report-ID: 1" }].entries()) {
+    const r = processInbound(mb, await dmarcMail({ ...o, from: `kunde${i}@betrieb${i}.example`, id: `<echt${i}@betrieb.example>` }));
+    assert.equal(r.type, "reply");
+    const c = q.get("SELECT * FROM conversations WHERE id = ?", r.conversationId);
+    assert.equal(c.status, "open");
+    assert.equal(c.unread, 1);
+  }
+});
